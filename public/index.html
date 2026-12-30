@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Koala Lua Mapper — Custom MIDI Controller Script Builder</title>
+  <meta name="description" content="Map incoming MIDI notes, CCs, and program changes to Koala Sampler pads, buttons, Perform FX, and mixer controls, then export a ready-to-use Lua controller script.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23181715'/%3E%3Crect x='5' y='5' width='10' height='10' rx='2' fill='%23e86f33'/%3E%3Crect x='17' y='5' width='10' height='10' rx='2' fill='%233ca374'/%3E%3Crect x='5' y='17' width='10' height='10' rx='2' fill='%23468bc4'/%3E%3Crect x='17' y='17' width='10' height='10' rx='2' fill='%23d45b66'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header Bar -->
+    <header class="topbar" aria-label="Workspace controls">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="mark-pad mark-a"></span>
+          <span class="mark-pad mark-b"></span>
+          <span class="mark-pad mark-c"></span>
+          <span class="mark-pad mark-d"></span>
+        </div>
+        <div class="brand-copy">
+          <h1>Koala Lua Mapper</h1>
+          <p class="subtitle">MIDI Controller Script Builder</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="control-group">
+          <label for="preset-select" class="sr-only">Controller preset</label>
+          <select id="preset-select" class="select-input" title="Load a starter controller preset">
+            <option value="" disabled>Load preset...</option>
+          </select>
+        </div>
+
+        <div class="midi-bar" aria-live="polite">
+          <button id="btn-connect-midi" type="button" class="btn btn-secondary">
+            <span id="midi-led" class="status-led" aria-hidden="true"></span>
+            <span id="midi-connect-label">Connect MIDI</span>
+          </button>
+          <label for="midi-port-select" class="sr-only">MIDI input port</label>
+          <select id="midi-port-select" class="select-input select-midi" disabled>
+            <option value="all">All MIDI Inputs</option>
+          </select>
+          <div id="midi-monitor" class="midi-monitor" title="Most recent incoming MIDI message">
+            <span class="monitor-tag">IN</span>
+            <span id="midi-last-msg" class="monitor-value">Waiting for MIDI</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="btn-import-json" type="button" class="btn btn-ghost" title="Import saved project JSON">Import</button>
+          <input id="file-import-json" type="file" accept=".json,application/json" hidden>
+          <button id="btn-export-json" type="button" class="btn btn-ghost" title="Save project JSON backup">Save</button>
+          <button id="btn-install-guide" type="button" class="btn btn-ghost" title="Where to install your .lua file in Koala">Install Guide</button>
+          <button id="btn-download-lua" type="button" class="btn btn-primary">Download .lua</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Studio Split Layout -->
+    <main class="workspace">
+      <!-- Left: Interactive Koala Hardware Surface -->
+      <section class="surface-panel" aria-label="Koala Sampler Controls">
+        <div class="surface-header">
+          <nav class="section-tabs" role="tablist" aria-label="Koala Sampler pages">
+            <button id="tab-sample" type="button" role="tab" aria-selected="true" class="section-tab is-active" data-section="sample">
+              SAMPLE
+            </button>
+            <button id="tab-sequence" type="button" role="tab" aria-selected="false" class="section-tab" data-section="sequence">
+              SEQUENCE
+            </button>
+            <button id="tab-perform" type="button" role="tab" aria-selected="false" class="section-tab" data-section="perform">
+              PERFORM &amp; MIXER
+            </button>
+            <button id="tab-nav" type="button" role="tab" aria-selected="false" class="section-tab" data-section="nav">
+              PAGES
+            </button>
+          </nav>
+
+          <div class="learn-strip">
+            <label class="toggle-inline" title="When enabled, clicking any Koala pad or button immediately arms MIDI Learn">
+              <input id="toggle-auto-learn" type="checkbox">
+              <span>Quick Learn on Click</span>
+            </label>
+            <span id="surface-count-badge" class="count-pill">0 mapped</span>
+          </div>
+        </div>
+
+        <!-- Dynamic Koala Surface Container -->
+        <div id="koala-surface" class="surface-body"></div>
+      </section>
+
+      <!-- Right: Mapping Inspector, All Mappings, Controller Settings & Live Lua Output -->
+      <aside class="inspector-panel" aria-label="Mapping inspector and Lua output">
+        <nav class="inspector-tabs" role="tablist" aria-label="Inspector views">
+          <button id="itab-map" type="button" role="tab" aria-selected="true" class="inspector-tab is-active" data-itab="map">
+            Map Control
+          </button>
+          <button id="itab-list" type="button" role="tab" aria-selected="false" class="inspector-tab" data-itab="list">
+            Mappings <span id="tab-mappings-count" class="tab-count">0</span>
+          </button>
+          <button id="itab-config" type="button" role="tab" aria-selected="false" class="inspector-tab" data-itab="config">
+            Controller
+          </button>
+          <button id="itab-lua" type="button" role="tab" aria-selected="false" class="inspector-tab" data-itab="lua">
+            Lua Code
+          </button>
+        </nav>
+
+        <!-- Conflict Banner -->
+        <div id="conflict-banner" class="conflict-banner" role="alert" hidden></div>
+
+        <!-- Tab 1: Map Selected Control -->
+        <div id="pane-map" class="inspector-pane is-active" role="tabpanel" aria-labelledby="itab-map">
+          <div id="inspector-target-header" class="target-header">
+            <div>
+              <span id="target-category-tag" class="mono-tag">PAD</span>
+              <h2 id="target-title">Select a pad or button</h2>
+            </div>
+            <button id="btn-clear-mapping" type="button" class="btn btn-danger-ghost" disabled>Clear</button>
+          </div>
+          <p id="target-description" class="target-desc">
+            Click any Koala pad, button, Perform FX, or knob on the left surface to assign an incoming MIDI message.
+          </p>
+          <div id="target-address-row" class="address-row" hidden>
+            <span class="field-mini-label">Koala Address</span>
+            <code id="target-address-code" class="code-chip"></code>
+          </div>
+
+          <!-- MIDI Learn Trigger -->
+          <div class="learn-card" id="learn-card">
+            <div class="learn-card-top">
+              <button id="btn-midi-learn" type="button" class="btn btn-learn" disabled>
+                <span class="learn-dot" aria-hidden="true"></span>
+                <span id="btn-midi-learn-text">MIDI Learn (L)</span>
+              </button>
+              <label class="toggle-inline">
+                <input id="toggle-auto-advance" type="checkbox" checked>
+                <span>Auto-advance pads</span>
+              </label>
+            </div>
+            <p id="learn-hint" class="learn-hint">
+              Press MIDI Learn, then hit a pad, button, or turn a knob on your MIDI controller.
+            </p>
+          </div>
+
+          <!-- Manual MIDI Assignment Form -->
+          <form id="mapping-form" class="mapping-form" autocomplete="off">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="input-midi-type">Incoming MIDI Type</label>
+                <select id="input-midi-type" class="select-input">
+                  <option value="note">MIDI Note (On/Off)</option>
+                  <option value="cc">Control Change (CC)</option>
+                  <option value="pc">Program Change (PC)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="input-midi-channel">MIDI Channel</label>
+                <select id="input-midi-channel" class="select-input">
+                  <option value="any">Any Channel</option>
+                  <option value="1">Channel 1</option>
+                  <option value="2">Channel 2</option>
+                  <option value="3">Channel 3</option>
+                  <option value="4">Channel 4</option>
+                  <option value="5">Channel 5</option>
+                  <option value="6">Channel 6</option>
+                  <option value="7">Channel 7</option>
+                  <option value="8">Channel 8</option>
+                  <option value="9">Channel 9</option>
+                  <option value="10">Channel 10 (Drums)</option>
+                  <option value="11">Channel 11</option>
+                  <option value="12">Channel 12</option>
+                  <option value="13">Channel 13</option>
+                  <option value="14">Channel 14</option>
+                  <option value="15">Channel 15</option>
+                  <option value="16">Channel 16</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="input-midi-number" id="label-midi-number">Note Number (0–127)</label>
+                <div class="number-with-note">
+                  <input id="input-midi-number" type="number" min="0" max="127" value="36" class="text-input mono">
+                  <span id="midi-note-name-badge" class="note-badge">C2</span>
+                </div>
+              </div>
+              <div class="field" id="field-behavior">
+                <label for="input-behavior">Action Mode</label>
+                <select id="input-behavior" class="select-input"></select>
+              </div>
+            </div>
+
+            <!-- Extra Context Options (Perform Punch Value / Encoder Mode) -->
+            <div class="field" id="field-punch-value" hidden>
+              <label for="input-punch-value">
+                Punch-In Depth <span id="punch-value-readout" class="mono">70%</span>
+              </label>
+              <input id="input-punch-value" type="range" min="0.05" max="1" step="0.05" value="0.70" class="range-input">
+            </div>
+
+            <div class="field" id="field-encoder-mode" hidden>
+              <label for="input-encoder-mode">Relative Encoder Format</label>
+              <select id="input-encoder-mode" class="select-input">
+                <option value="binaryOffset">Binary Offset (65 up / 63 down)</option>
+                <option value="twosComplement">Two's Complement (1 up / 127 down)</option>
+                <option value="signedBit">Signed Bit (1 up / 65 down)</option>
+                <option value="signedBit2">Signed Bit 2 (65 up / 1 down)</option>
+              </select>
+            </div>
+
+            <div class="form-actions">
+              <button id="btn-apply-mapping" type="submit" class="btn btn-primary">Assign Mapping</button>
+              <button id="btn-test-midi" type="button" class="btn btn-secondary" title="Simulate receiving this incoming MIDI message">
+                Simulate MIDI In
+              </button>
+            </div>
+          </form>
+
+          <!-- Compact Live Lua Snippet Preview for this Mapping -->
+          <div class="mini-lua-box">
+            <div class="mini-lua-header">
+              <span class="field-mini-label">Live Lua Output Summary</span>
+              <button id="btn-open-lua-tab" type="button" class="link-btn">View full script →</button>
+            </div>
+            <pre id="mini-lua-preview" class="mini-code"></pre>
+          </div>
+        </div>
+
+        <!-- Tab 2: All Active Mappings Table -->
+        <div id="pane-list" class="inspector-pane" role="tabpanel" aria-labelledby="itab-list">
+          <div class="list-toolbar">
+            <label for="mappings-filter" class="sr-only">Filter mappings</label>
+            <input id="mappings-filter" type="search" class="text-input" placeholder="Filter by Koala control, note, or CC...">
+            <button id="btn-clear-all-mappings" type="button" class="btn btn-danger-ghost">Clear All</button>
+          </div>
+          <div id="mappings-table-container" class="mappings-list"></div>
+        </div>
+
+        <!-- Tab 3: Controller Header & Script Settings -->
+        <div id="pane-config" class="inspector-pane" role="tabpanel" aria-labelledby="itab-config">
+          <div class="config-stack">
+            <div class="field">
+              <label for="cfg-name">Controller Display Name (<code>ctl.name</code>)</label>
+              <input id="cfg-name" type="text" class="text-input" placeholder="My Custom Controller">
+            </div>
+
+            <div class="field">
+              <label for="cfg-filename">Script File Name</label>
+              <div class="filename-input-row">
+                <input id="cfg-filename" type="text" class="text-input mono" placeholder="my-controller">
+                <span class="filename-ext">.lua</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="cfg-match">MIDI Port Match Strings (comma-separated)</label>
+                <button id="btn-use-connected-port" type="button" class="link-btn" hidden>+ Use Connected Port</button>
+              </div>
+              <input id="cfg-match" type="text" class="text-input mono" placeholder="MAP YOUR PORT">
+              <p class="field-help">Koala loads this script when a connected MIDI port name contains any of these strings.</p>
+            </div>
+
+            <div class="field">
+              <label for="cfg-api-version">Koala API Target</label>
+              <select id="cfg-api-version" class="select-input">
+                <option value="tree">Koala 2.0.36+ (Object Tree API — Official Docs)</option>
+                <option value="v2035">Koala 2.0.35 (Function API — Current Release)</option>
+              </select>
+              <p class="field-help">
+                Koala's developer docs target the post-2.0.35 object tree API; pick 2.0.35 if running the current release.
+              </p>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="cfg-pad-channel">Pad Map Channel</label>
+                <select id="cfg-pad-channel" class="select-input">
+                  <option value="any">Any Channel</option>
+                  <option value="1">Channel 1</option>
+                  <option value="2">Channel 2</option>
+                  <option value="3">Channel 3</option>
+                  <option value="4">Channel 4</option>
+                  <option value="5">Channel 5</option>
+                  <option value="6">Channel 6</option>
+                  <option value="7">Channel 7</option>
+                  <option value="8">Channel 8</option>
+                  <option value="9">Channel 9</option>
+                  <option value="10">Channel 10</option>
+                  <option value="11">Channel 11</option>
+                  <option value="12">Channel 12</option>
+                  <option value="13">Channel 13</option>
+                  <option value="14">Channel 14</option>
+                  <option value="15">Channel 15</option>
+                  <option value="16">Channel 16</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfg-port-filter">Port Filter (optional)</label>
+                <input id="cfg-port-filter" type="text" class="text-input mono" placeholder="e.g. MIDI, Port 1">
+              </div>
+            </div>
+
+            <details class="advanced-details">
+              <summary>Advanced Header Routing (exclude, alsoListen, outPort)</summary>
+              <div class="advanced-fields">
+                <div class="field">
+                  <label for="cfg-exclude">Exclude Port Names (comma-separated)</label>
+                  <input id="cfg-exclude" type="text" class="text-input mono" placeholder="e.g. DAW">
+                </div>
+                <div class="field">
+                  <label for="cfg-also-listen">Also Listen Input Ports</label>
+                  <input id="cfg-also-listen" type="text" class="text-input mono" placeholder="e.g. MIDI">
+                </div>
+                <div class="field">
+                  <label for="cfg-out-port">Override Output Port</label>
+                  <input id="cfg-out-port" type="text" class="text-input mono" placeholder="e.g. Private">
+                </div>
+              </div>
+            </details>
+
+            <div class="checkbox-stack">
+              <label class="checkbox-card">
+                <input id="cfg-own-mapped-ccs" type="checkbox" checked>
+                <div>
+                  <strong>Claim only mapped CCs (<code>ctl.ownedCCs</code>)</strong>
+                  <span>Leaves unmapped knobs &amp; faders free for Koala's built-in MIDI Learn.</span>
+                </div>
+              </label>
+
+              <label class="checkbox-card">
+                <input id="cfg-swallow-button-notes" type="checkbox" checked>
+                <div>
+                  <strong>Swallow button MIDI notes (<code>koala.DO_NOT_MAP</code>)</strong>
+                  <span>Prevents MIDI notes assigned to transport/FX buttons from also triggering sample pads.</span>
+                </div>
+              </label>
+
+              <label class="checkbox-card">
+                <input id="cfg-led-enabled" type="checkbox" checked>
+                <div>
+                  <strong>Generate cached Pad LED feedback</strong>
+                  <span>Sends Note-On velocities back to your controller when pads are loaded or triggered.</span>
+                </div>
+              </label>
+            </div>
+
+            <div id="led-settings-grid" class="form-grid-4">
+              <div class="field">
+                <label for="cfg-led-channel">LED Ch</label>
+                <input id="cfg-led-channel" type="number" min="1" max="16" value="1" class="text-input mono">
+              </div>
+              <div class="field">
+                <label for="cfg-led-empty">Empty Vel</label>
+                <input id="cfg-led-empty" type="number" min="0" max="127" value="0" class="text-input mono">
+              </div>
+              <div class="field">
+                <label for="cfg-led-loaded">Loaded Vel</label>
+                <input id="cfg-led-loaded" type="number" min="0" max="127" value="64" class="text-input mono">
+              </div>
+              <div class="field">
+                <label for="cfg-led-playing">Active Vel</label>
+                <input id="cfg-led-playing" type="number" min="0" max="127" value="127" class="text-input mono">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Full Live Lua Script Viewer -->
+        <div id="pane-lua" class="inspector-pane pane-lua" role="tabpanel" aria-labelledby="itab-lua">
+          <div class="lua-toolbar">
+            <span id="lua-filename-pill" class="mono-pill">my-16-pad-controller.lua</span>
+            <div class="lua-toolbar-actions">
+              <button id="btn-copy-lua" type="button" class="btn btn-secondary">Copy Lua</button>
+              <button id="btn-download-lua-inline" type="button" class="btn btn-primary">Download</button>
+            </div>
+          </div>
+          <div class="lua-code-wrap">
+            <pre id="lua-code-output" class="lua-code" tabindex="0"></pre>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Install Guide Modal -->
+  <dialog id="install-dialog" class="studio-dialog" aria-labelledby="install-dialog-title">
+    <div class="dialog-header">
+      <h2 id="install-dialog-title">Installing Your Koala Controller Script</h2>
+      <button id="btn-close-dialog" type="button" class="btn btn-ghost" aria-label="Close">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p>Save your downloaded <code>.lua</code> file into Koala Sampler's <code>settings/controllers</code> folder:</p>
+      <table class="paths-table">
+        <thead>
+          <tr>
+            <th>Platform</th>
+            <th>Folder Path</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>macOS</td>
+            <td><code>~/Music/Koala Sampler/settings/controllers</code></td>
+          </tr>
+          <tr>
+            <td>Windows</td>
+            <td><code>Documents\Koala Sampler\settings\controllers</code></td>
+          </tr>
+          <tr>
+            <td>Linux</td>
+            <td><code>~/Documents/Koala Sampler/settings/controllers</code></td>
+          </tr>
+          <tr>
+            <td>Android</td>
+            <td><code>Android/data/com.elf.koalasampler/files/settings/controllers</code></td>
+          </tr>
+        </tbody>
+      </table>
+      <ol class="install-steps">
+        <li>Make sure <strong>Use built-in MIDI mappings</strong> is enabled in Koala's MIDI settings.</li>
+        <li>Verify that your script's <code>match</code> string matches part of your MIDI port name.</li>
+        <li>Plug in your controller (or unplug &amp; re-plug after editing) — Koala shows a <strong>CONNECTED</strong> toast with your script name. No app restart needed.</li>
+      </ol>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

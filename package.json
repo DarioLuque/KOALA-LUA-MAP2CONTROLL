@@ -1,0 +1,14 @@
+{
+  "name": "koala-lua-mapper",
+  "version": "1.0.0",
+  "description": "Interactive MIDI-to-Koala Sampler Lua controller script builder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test-generator.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
